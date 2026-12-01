@@ -1,0 +1,4 @@
+HTTP/2 200
+content-type: text/plain
+strict-transport-security: max-age=31536000; includeSubDomains
+

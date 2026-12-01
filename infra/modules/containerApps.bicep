@@ -27,6 +27,9 @@ param apiImageTag string = '3.23.36'
 // other's hashed chunks with index.html.
 param dashboardImageTag string = '3.23.39'
 
+@description('Full image reference for saleor-api ONLY (e.g. the Rover HSTS image pinned by digest, built from Dockerfile.api). Empty keeps ghcr.io/saleor/saleor:<apiImageTag>. Worker, beat and jobs always use the upstream image.')
+param apiImage string = ''
+
 @description('Value for ALLOWED_HOSTS, e.g. api.rovershop.io')
 param allowedHosts string
 
@@ -170,7 +173,7 @@ resource api 'Microsoft.App/containerApps@2023-05-01' = {
       containers: [
         {
           name: 'saleor-api'
-          image: 'ghcr.io/saleor/saleor:${apiImageTag}'
+          image: empty(apiImage) ? 'ghcr.io/saleor/saleor:${apiImageTag}' : apiImage
           resources: {
             cpu: json('1.0')
             memory: '2Gi'

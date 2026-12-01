@@ -199,6 +199,42 @@ container app's default FQDN before binding. Repeat for `saleor-dashboard` / `ad
 Managed certificate issuance can take up to 20 minutes after binding (in practice both were
 `Succeeded` almost immediately for this deployment).
 
+## API-only image release (HSTS wrapper)
+
+`saleor-api` can run `Dockerfile.api`: the **same** Saleor 3.23.36 image, pinned by
+digest (`sha256:3fed0d65…6426`), plus `rover_api/`, an outer ASGI module that wraps
+Saleor's final `saleor.asgi:application` and sets exactly one
+`Strict-Transport-Security: max-age=31536000; includeSubDomains` (no preload) on every
+HTTPS response, including `/health/` and CORS preflight, which Saleor answers before
+Django (danprivera/rover-technologies-corp#332). The upstream CMD is kept except for
+the ASGI target. No Saleor upgrade, dependency change, migration, secret or new service.
+
+- **Trust model.** `ROVER_HSTS_PROXY_TRUST=aca-ingress` (set in the image) believes
+  only the rightmost `X-Forwarded-Proto` value. That is safe because `saleor-api`
+  ingress has `allowInsecure: false`: plain HTTP is redirected by the ACA ingress and
+  never reaches the container. Without the setting, forwarded headers are ignored.
+- **includeSubDomains scope.** Set on `api.rovershop.io`, it covers only hosts *under*
+  `api.rovershop.io`, not sibling or parent domains.
+- **Release.** `.github/workflows/release-api-image.yml` (manual) runs the hermetic
+  tests, builds and pushes `ghcr.io/danprivera/saleor-api-rover@sha256:…`, and with
+  `deploy=true` updates **saleor-api only** (no worker/beat/dashboard/jobs, no
+  migrations), waits for a healthy revision with 100% traffic, then runs the smoke.
+  Do not use `deploy-production.yml` for this: it updates all four images to upstream
+  (which would also drop the wrapper from saleor-api) and runs migrations by default.
+  For Bicep, set `apiImage` to the digest reference; empty keeps the upstream image.
+- **Prerequisite (owner).** ACA must be able to pull the GHCR package: make the
+  package public, or add a registry credential to `saleor-api`. Either is an
+  access/credential change and is not done by the workflow.
+- **Rollback.** `az containerapp update --name saleor-api -g rg-rover-saleor-prod
+  --image ghcr.io/saleor/saleor:3.23.36` (the image the workflow records before
+  updating). Browsers keep a received HSTS policy for its max-age; a rollback does
+  not clear it.
+- **Tests.** `python -m unittest discover -s tests -p "test_*hsts*.py" -v` (stdlib only).
+  Smoke: `SMOKE_TARGET=production SMOKE_BASE_URL=https://api.rovershop.io bash scripts/smoke-api-hsts.sh`
+  (read-only; GET/OPTIONS plus one `{ shop { name } }` POST query, since Saleor answers
+  GET `/graphql/` with GraphiQL). Locally, behind any TLS proxy that sets
+  `X-Forwarded-Proto`, add `SMOKE_TARGET=stage SMOKE_INSECURE_TLS=1`.
+
 ## Troubleshooting notes
 
 - **Reading logs for a specific revision/replica**: `az containerapp logs show --type system` does
