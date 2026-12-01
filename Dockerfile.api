@@ -1,0 +1,17 @@
+# Saleor API image for Rover: the SAME Saleor 3.23.36 release, pinned by digest,
+# plus one outer ASGI module (rover_api) that adds HSTS on HTTPS responses.
+# No Saleor upgrade, no dependency change, no migration. Used for saleor-api
+# only; worker, beat, migrate and dashboard keep the upstream images.
+FROM ghcr.io/saleor/saleor:3.23.36@sha256:3fed0d65bb93644ff5a3b8d2014ce3d9512b46dbbbcb540133efc1d69ebe6426
+
+COPY rover_api /app/rover_api
+
+# Requests reach the container only through Azure Container Apps ingress
+# (allowInsecure: false), which sets X-Forwarded-Proto. See rover_api/hsts.py.
+ENV ROVER_HSTS_PROXY_TRUST=aca-ingress
+
+LABEL org.opencontainers.image.base.name="ghcr.io/saleor/saleor:3.23.36" \
+      org.opencontainers.image.base.digest="sha256:3fed0d65bb93644ff5a3b8d2014ce3d9512b46dbbbcb540133efc1d69ebe6426"
+
+# Upstream CMD unchanged except the ASGI target.
+CMD ["uvicorn", "rover_api.asgi:application", "--host=0.0.0.0", "--port=8000", "--workers=2", "--lifespan=auto", "--ws=none", "--no-server-header", "--no-access-log", "--timeout-keep-alive=35", "--timeout-graceful-shutdown=30", "--limit-max-requests=10000"]

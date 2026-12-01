@@ -1,0 +1,4 @@
+HTTP/1.1 301 Moved Permanently
+location: https://api.example/
+strict-transport-security: max-age=31536000; includeSubDomains
+

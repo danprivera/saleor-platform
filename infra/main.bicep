@@ -36,6 +36,9 @@ param apiImageTag string = '3.23.36'
 // other's hashed chunks with index.html.
 param dashboardImageTag string = '3.23.39'
 
+@description('Full image reference for saleor-api ONLY (e.g. the Rover HSTS image pinned by digest, built from Dockerfile.api). Empty keeps ghcr.io/saleor/saleor:<apiImageTag>. Worker, beat and jobs always use the upstream image.')
+param apiImage string = ''
+
 @description('Value for ALLOWED_HOSTS, e.g. api.rovershop.io')
 param allowedHosts string
 
@@ -159,6 +162,7 @@ module containerApps 'modules/containerApps.bicep' = {
     keyVaultUri: keyVaultUri
     storageAccountName: storage.outputs.accountName
     apiImageTag: apiImageTag
+    apiImage: apiImage
     dashboardImageTag: dashboardImageTag
     allowedHosts: allowedHosts
     allowedClientHosts: allowedClientHosts

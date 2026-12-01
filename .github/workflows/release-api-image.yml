@@ -1,0 +1,100 @@
+name: Release saleor-api image (API only)
+
+# Builds Dockerfile.api (same Saleor 3.23.36, pinned by digest, plus the
+# rover_api HSTS wrapper), runs its hermetic tests, publishes it to GHCR and,
+# only when asked, points saleor-api ALONE at the new digest.
+#
+# Deliberately unlike deploy-production.yml: it never touches saleor-worker,
+# saleor-beat, saleor-dashboard or any job, and it never runs migrations (the
+# Saleor version and schema are unchanged). It never deploys infra/main.bicep.
+# See DEPLOYMENT.md "API-only image release".
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Also update saleor-api to the built image (needs the production environment approval)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/saleor-api-rover
+  RESOURCE_GROUP: rg-rover-saleor-prod
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      ref: ${{ steps.push.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hermetic tests
+        run: python3 -m unittest discover -s tests -p "test_*hsts*.py" -v
+      - name: Build
+        run: docker build -f Dockerfile.api -t "$IMAGE:${GITHUB_SHA}" .
+      - name: Wrapper is the entry point
+        run: |
+          docker run --rm --entrypoint python "$IMAGE:${GITHUB_SHA}" -c \
+            "import rover_api.hsts as h; assert h.HSTS_VALUE == b'max-age=31536000; includeSubDomains'"
+          docker inspect "$IMAGE:${GITHUB_SHA}" --format '{{json .Config.Cmd}}' | grep -q 'rover_api.asgi:application'
+      - name: Push
+        id: push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:${GITHUB_SHA}"
+          digest=$(docker inspect "$IMAGE:${GITHUB_SHA}" --format '{{index .RepoDigests 0}}')
+          echo "ref=$digest" >> "$GITHUB_OUTPUT"
+          echo "Published $digest (source ${GITHUB_SHA})" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: build
+    if: ${{ inputs.deploy == true || inputs.deploy == 'true' }}
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Record current saleor-api image (rollback target)
+        run: |
+          az containerapp show --name saleor-api --resource-group "$RESOURCE_GROUP" \
+            --query "{image:properties.template.containers[0].image,revision:properties.latestReadyRevisionName}" -o json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Update saleor-api only
+        run: |
+          az containerapp update --name saleor-api --resource-group "$RESOURCE_GROUP" \
+            --image "${{ needs.build.outputs.ref }}" \
+            --query "properties.latestRevisionName" -o tsv
+      - name: Wait for the new revision to be ready with traffic
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 60); do
+            out=$(az containerapp revision list --name saleor-api --resource-group "$RESOURCE_GROUP" \
+              --query "[?properties.template.containers[0].image=='${{ needs.build.outputs.ref }}'] | [0].{rev:name,ready:properties.runningState,health:properties.healthState,traffic:properties.trafficWeight}" -o tsv)
+            echo "[$i] $out"
+            case "$out" in *Healthy*100*) echo "$out" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;; esac
+            sleep 10
+          done
+          echo "::error::new saleor-api revision did not become healthy with traffic in 10 minutes"; exit 1
+      - name: HSTS smoke (read-only)
+        env:
+          SMOKE_TARGET: production
+          SMOKE_BASE_URL: https://api.rovershop.io
+        run: bash scripts/smoke-api-hsts.sh

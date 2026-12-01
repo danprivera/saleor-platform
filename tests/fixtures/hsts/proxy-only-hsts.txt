@@ -1,0 +1,6 @@
+HTTP/1.1 200 Connection established
+strict-transport-security: max-age=31536000; includeSubDomains
+
+HTTP/2 200
+content-type: text/plain
+
