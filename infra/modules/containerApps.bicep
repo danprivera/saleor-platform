@@ -272,6 +272,13 @@ resource beat 'Microsoft.App/containerApps@2023-05-01' = {
             '--app=saleor.celeryconf:app'
             'beat'
             '--loglevel=info'
+            // Celery's stock scheduler stops sending about a minute after start:
+            // a schedule that answers "not due yet" stays at the head of its
+            // queue and hides the rest. Saleor's own scheduler fixes that loop
+            // and keeps last-run times in Postgres, so a restart does not
+            // forget which daily jobs already ran.
+            '--scheduler'
+            'saleor.schedulers.schedulers.DatabaseScheduler'
           ]
           resources: {
             cpu: json('0.25')

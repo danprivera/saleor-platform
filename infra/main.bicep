@@ -63,6 +63,9 @@ param workerMaxReplicas int = 1
 @description('Max replicas for the api app.')
 param apiMaxReplicas int = 3
 
+@description('Resource IDs of the action groups told when saleor-beat stops sending jobs.')
+param beatAlertActionGroupIds array = []
+
 @description('Name of the Azure Postgres Flexible Server.')
 param postgresServerName string = 'psql-rover-saleor-${environmentName}'
 
@@ -173,6 +176,18 @@ module containerApps 'modules/containerApps.bicep' = {
   dependsOn: [
     keyVaultAccess
     postgresSecret
+  ]
+}
+
+module beatAlert 'modules/beatAlert.bicep' = {
+  name: 'beatAlert'
+  params: {
+    location: location
+    workspaceId: logAnalytics.outputs.id
+    actionGroupIds: beatAlertActionGroupIds
+  }
+  dependsOn: [
+    containerApps
   ]
 }
 
