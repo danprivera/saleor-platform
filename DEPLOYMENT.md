@@ -45,7 +45,8 @@ flowchart LR
 - **saleor-dashboard** — Saleor Dashboard (`ghcr.io/saleor/saleor-dashboard`), external ingress, custom domain `admin.rovershop.io`
 - **saleor-worker** — Celery worker (no `-B`), no ingress
 - **saleor-beat** — Celery beat scheduler, fixed at exactly 1 replica (no ingress). Kept separate from
-  the worker so that scaling the worker never causes scheduled tasks to fire more than once.
+  the worker so that scaling the worker never causes scheduled tasks to fire more than once. Runs
+  Saleor's `DatabaseScheduler`, not Celery's stock one, which stops sending jobs shortly after start.
 - **valkey** — Redis-compatible cache/broker, internal-only ingress, single replica
 - **saleor-migrate** / **saleor-createsuperuser** — Container Apps Jobs (manual trigger) used for
   one-off database operations, since Saleor does not auto-migrate on container start
@@ -185,6 +186,23 @@ Use the "Deploy Saleor to Azure Container Apps (Production)" GitHub Actions work
 
 ```powershell
 az containerapp update --name saleor-api --resource-group rg-rover-saleor-prod --image ghcr.io/saleor/saleor:<tag>
+```
+
+This changes the image only. A change to a container's command, args, env or resources in
+`infra/modules/containerApps.bicep` is not live until it is applied separately; preview any full
+Bicep deployment with `az deployment group what-if` first.
+
+### Check that saleor-beat is sending jobs
+
+"Running" is not evidence: beat can be healthy and send nothing. Look for `Sending due task` lines
+from the last few minutes in its console log. `infra/modules/beatAlert.bicep` alerts when there are
+none for 10 minutes. It can be deployed without the rest of the infrastructure, once beat is sending:
+
+```powershell
+az deployment group create `
+  --resource-group rg-rover-saleor-prod `
+  --template-file infra/modules/beatAlert.bicep `
+  --parameters location=eastus2 workspaceId=<workspace resource id> actionGroupIds='["<action group resource id>"]'
 ```
 
 ### Bind a custom domain + managed certificate (already performed for api/admin.rovershop.io)
