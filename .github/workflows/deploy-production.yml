@@ -27,6 +27,11 @@ on:
         type: boolean
         required: false
         default: true
+      force_stock_api_image:
+        description: "Replace saleor-api with the stock image even if it currently runs a custom one (removes whatever the custom image adds)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   id-token: write
@@ -41,6 +46,10 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       # Up to three attempts: azure/login does not retry when the connection to
       # GitHub's token service drops. Every failed attempt stays in the log.
       - name: Azure login (OIDC)
@@ -83,7 +92,22 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
+      # saleor-api may run a custom image. Do not print the reference: the logs
+      # of this repository are public. A failed lookup fails the job.
+      - name: Check current saleor-api image
+        id: api_image
+        env:
+          FORCE_STOCK_API_IMAGE: ${{ inputs.force_stock_api_image }}
+        run: |
+          set -euo pipefail
+          current=$(az containerapp show \
+            --name saleor-api \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --query 'properties.template.containers[0].image' -o tsv)
+          printf '%s' "$current" | node scripts/api-image-guard.mjs --stdin
+
       - name: Update saleor-api image
+        if: steps.api_image.outputs.action == 'update'
         run: |
           az containerapp update \
             --name saleor-api \
