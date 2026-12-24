@@ -2,6 +2,17 @@ name: test-platform
 on: pull_request
 
 jobs:
+  script_tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run script tests
+        run: node --test scripts/*.test.mjs
+
   verify_pull_request:
     runs-on: ubuntu-latest
 

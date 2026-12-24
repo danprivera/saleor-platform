@@ -192,6 +192,11 @@ This changes the image only. A change to a container's command, args, env or res
 `infra/modules/containerApps.bicep` is not live until it is applied separately; preview any full
 Bicep deployment with `az deployment group what-if` first.
 
+If saleor-api runs a custom image, the workflow leaves it unchanged, warns, and still updates the
+other apps and runs migrations with the stock image tags. Update saleor-api through its own
+pipeline, at a matching Saleor version. `force_stock_api_image` overrides this and removes whatever
+the custom image adds. The manual command above has no such guard: check the current image first.
+
 ### Check that saleor-beat is sending jobs
 
 "Running" is not evidence: beat can be healthy and send nothing. Look for `Sending due task` lines
