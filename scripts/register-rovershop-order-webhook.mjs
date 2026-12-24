@@ -12,6 +12,10 @@
  * provisioning script in this repo already uses) can create/delete
  * webhooks on an existing app; no App-scoped auth token is needed.
  *
+ * AUTH: Strapi compares the `x-roverstore-webhook-secret` request header with
+ * SALEOR_ORDER_WEBHOOK_SECRET and answers 401 otherwise. `secretKey` only signs
+ * the payload, so the value has to be set as a custom header too.
+ *
  * Idempotent: check-before-create by `name` (webhooks have no slug).
  * Rerunning this script is safe.
  *
@@ -43,6 +47,8 @@ const APP_NAME = "rovershop-vendor-dashboard";
 // live via webhookDryRun against a real order — the payload the receiver
 // gets is exactly `{ order: { ... } }`, no extra `event` wrapper despite the
 // `subscription { event { ... on OrderCreated { ... } } }` query shape.
+const CUSTOM_HEADERS = JSON.stringify({ "x-roverstore-webhook-secret": SALEOR_ORDER_WEBHOOK_SECRET });
+
 const SUBSCRIPTION_QUERY = `subscription {
 	event {
 		... on OrderCreated {
@@ -159,6 +165,7 @@ async function main() {
 					asyncEvents: ["ORDER_CREATED"],
 					isActive: true,
 					secretKey: SALEOR_ORDER_WEBHOOK_SECRET,
+					customHeaders: CUSTOM_HEADERS,
 					query: SUBSCRIPTION_QUERY,
 				},
 			},
@@ -168,10 +175,12 @@ async function main() {
 		console.log(`  created webhook ${webhook.id} -> ${webhook.targetUrl}`);
 	} else {
 		console.log(`  webhook already exists: ${webhook.id} -> ${webhook.targetUrl}`);
-		if (webhook.targetUrl !== targetUrl) {
-			console.warn(`  WARNING: existing targetUrl "${webhook.targetUrl}" differs from expected "${targetUrl}" — not auto-updating; review manually.`);
+		// The header carries the secret itself: set it only for the expected target.
+		const expectedTarget = webhook.targetUrl === targetUrl;
+		if (!expectedTarget) {
+			console.warn(`  WARNING: existing targetUrl "${webhook.targetUrl}" differs from expected "${targetUrl}" — not auto-updating, auth header NOT set; review manually.`);
 		}
-		// Update the subscription query + secret in place so schema changes to
+		// Update the subscription query, secret and auth header in place so schema changes to
 		// SUBSCRIPTION_QUERY (e.g. adding billingAddress) actually reach Saleor —
 		// the query is stored ON the webhook, not read from this script at
 		// delivery time, so without this an existing webhook keeps sending the
@@ -186,6 +195,7 @@ async function main() {
 				input: {
 					query: SUBSCRIPTION_QUERY,
 					secretKey: SALEOR_ORDER_WEBHOOK_SECRET,
+					...(expectedTarget ? { customHeaders: CUSTOM_HEADERS } : {}),
 					asyncEvents: ["ORDER_CREATED"],
 					isActive: true,
 				},
