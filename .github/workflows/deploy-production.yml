@@ -41,7 +41,42 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
+      # Up to three attempts: azure/login does not retry when the connection to
+      # GitHub's token service drops. Every failed attempt stays in the log.
       - name: Azure login (OIDC)
+        id: azure_login_1
+        continue-on-error: true
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Wait before Azure login attempt 2
+        if: steps.azure_login_1.outcome == 'failure'
+        run: |
+          echo "::warning title=Azure login failed::Attempt 1 of 3 failed; retrying in 20 s"
+          sleep 20
+
+      - name: Azure login (OIDC), attempt 2
+        id: azure_login_2
+        if: steps.azure_login_1.outcome == 'failure'
+        continue-on-error: true
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Wait before Azure login attempt 3
+        if: steps.azure_login_2.outcome == 'failure'
+        run: |
+          echo "::warning title=Azure login failed::Attempt 2 of 3 failed; retrying in 60 s"
+          sleep 60
+
+      # No continue-on-error here: if this one fails too, the run ends red.
+      - name: Azure login (OIDC), attempt 3
+        if: steps.azure_login_2.outcome == 'failure'
         uses: azure/login@v2
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
